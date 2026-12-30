@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Environment & Data
+.env
+.scratch/
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Android / Gradle
+android-tv/.gradle/
+android-tv/.kotlin/
+android-tv/build/
+android-tv/app/build/
+android-tv/dist/
+android-tv/local.properties
+*.apk
+*.keystore
+*.jks
+*.p12
+signing.env
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

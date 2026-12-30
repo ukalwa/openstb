@@ -1,0 +1,14 @@
+# OpenSTB ART Baseline Profile — precompiles hot Compose TV, Coil, OkHttp, SQLite, and Media3 paths
+# on initial install via androidx.profileinstaller for 60fps D-pad scrolling on Fire TV Stick 4K.
+HSPLcom/stalkerott/firetv/**;->**(**)**
+Lcom/stalkerott/firetv/**;
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/foundation/gestures/**;->**(**)**
+HSPLandroidx/compose/foundation/layout/**;->**(**)**
+HSPLandroidx/compose/animation/**;->**(**)**
+HSPLandroidx/tv/material3/**;->**(**)**
+HSPLcoil/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLandroidx/media3/exoplayer/**;->**(**)**

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle ambient crimson halo behind TV frame -->
+    <path android:pathData="M24,30 H84 V78 H24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="53"
+                android:gradientRadius="36"
+                android:type="radial">
+                <item android:color="#55E50914" android:offset="0.0" />
+                <item android:color="#00E50914" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Cinema TV Bezel (Outer Frame) -->
+    <path
+        android:fillColor="#171A26"
+        android:pathData="M31,32 H77 A7,7 0 0 1 84,39 V68 A7,7 0 0 1 77,75 H31 A7,7 0 0 1 24,68 V39 A7,7 0 0 1 31,32 Z"
+        android:strokeColor="#3A4058"
+        android:strokeWidth="2.4" />
+
+    <!-- Inner Cinema Screen -->
+    <path
+        android:fillColor="#0D0F18"
+        android:pathData="M33,36 H75 A4,4 0 0 1 79,40 V67 A4,4 0 0 1 75,71 H33 A4,4 0 0 1 29,67 V40 A4,4 0 0 1 33,36 Z" />
+
+    <!-- Glowing Crimson-to-Amber Play Wedge -->
+    <path android:pathData="M43,44.5 C43,42.8 44.8,41.8 46.3,42.6 L62.6,51.6 C64.1,52.4 64.1,54.6 62.6,55.4 L46.3,64.4 C44.8,65.2 43,64.2 43,62.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="64"
+                android:endY="64"
+                android:startX="43"
+                android:startY="43"
+                android:type="linear">
+                <item android:color="#FF2A3B" android:offset="0.0" />
+                <item android:color="#E50914" android:offset="0.52" />
+                <item android:color="#FF7A1A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Broadcast Signal Arcs inside screen (right edge) -->
+    <path
+        android:pathData="M67,48.5 A6.5,6.5 0 0 1 67,58.5"
+        android:strokeColor="#FF7A1A"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.3" />
+    <path
+        android:pathData="M71.5,45 A11.5,11.5 0 0 1 71.5,62"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FF3B47"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.1" />
+
+    <!-- Minimalist TV Stand Base -->
+    <path
+        android:fillColor="#4A516B"
+        android:pathData="M44,78.5 H64 A1.75,1.75 0 0 1 64,82 H44 A1.75,1.75 0 0 1 44,78.5 Z" />
+</vector>

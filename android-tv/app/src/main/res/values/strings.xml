@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenSTB</string>
+    <string name="app_description">Watch live TV, movies, and series.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_back">Back</string>
+    <string name="player_live">LIVE</string>
+    <string name="player_live_pill">● LIVE</string>
+    <string name="player_resolving">Starting playback…</string>
+    <string name="player_buffering">Loading…</string>
+    <string name="player_playing">Playing</string>
+    <string name="player_paused">Paused</string>
+    <string name="player_now_playing">Now Playing</string>
+    <string name="player_error_title">Can\'t play this title</string>
+    <string name="player_action_play">Play</string>
+    <string name="player_action_pause">Pause</string>
+    <string name="player_action_rw10">Rewind 10s</string>
+    <string name="player_action_ff10">Forward 10s</string>
+    <string name="player_action_prev_channel">Previous Channel</string>
+    <string name="player_action_next_channel">Next Channel</string>
+    <string name="player_action_channels">Channels</string>
+    <string name="player_action_last_channel">Last Channel</string>
+    <string name="player_action_seekbar">Playback timeline</string>
+    <string name="player_action_audio">Audio</string>
+    <string name="player_action_subtitles">Subtitles</string>
+    <string name="player_action_fav_add">Favorite</string>
+    <string name="player_action_fav_remove">Favorited</string>
+    <string name="player_aspect_fit">Fit to screen</string>
+    <string name="player_aspect_fill">Fill screen</string>
+    <string name="player_aspect_zoom">Zoom</string>
+    <string name="player_picker_audio_title">Audio Track</string>
+    <string name="player_picker_subtitles_title">Subtitles</string>
+    <string name="player_channel_drawer_title">Channels</string>
+    <string name="player_channel_drawer_empty">No channels in this group yet</string>
+    <string name="player_up_next_badge">UP NEXT</string>
+    <string name="player_up_next_play_now">Play Now</string>
+    <string name="player_up_next_dismiss">Dismiss</string>
+    <string name="player_up_next_countdown">Starting in %1$ds</string>
+    <string name="player_error_next_channel">Next Channel</string>
+    <string name="player_track_off">Off</string>
+    <string name="player_no_audio_tracks">No audio options available</string>
+    <string name="player_no_subtitle_tracks">No subtitles available</string>
+    <string name="player_fav_added">Added to My List</string>
+    <string name="player_fav_removed">Removed from My List</string>
+    <string name="player_reconnecting">Reconnecting…</string>
+    <string name="player_no_adjacent_channel">No other channels</string>
+</resources>

@@ -1,0 +1,22 @@
+services:
+  mock-server:
+    build:
+      context: ./mock-server
+      dockerfile: Dockerfile
+    image: stalker-ott-mock-server:latest
+    container_name: stalker-ott-mock-server
+    restart: unless-stopped
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      MOCK_ENFORCE_SN: "${MOCK_ENFORCE_SN:-false}"
+      MOCK_EXPECTED_SN: "${MOCK_EXPECTED_SN:-MOCK000000001}"
+      MOCK_PORTAL_MAC: "${MOCK_PORTAL_MAC:-00:1A:79:00:00:01}"
+    # Bind to 0.0.0.0 by default so a Fire Stick / Android TV on your LAN can reach
+    # http://<your-lan-ip>:8000/mock/stalker_portal.
+    # Set BIND_HOST=127.0.0.1 in .env to restrict access to localhost only.
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-8000}:8000"

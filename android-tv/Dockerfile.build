@@ -1,0 +1,100 @@
+# Zero-Android-Studio multi-stage Dockerfile for Stalker OTT Fire Stick 4K APK
+#
+# Recommended usage (BuildKit direct export; defaults to R8-optimized release APK):
+#   DOCKER_BUILDKIT=1 docker build --target export --output type=local,dest=./dist -f Dockerfile.build .
+#
+# Debug build override:
+#   DOCKER_BUILDKIT=1 docker build --build-arg BUILD_VARIANT=debug --target export --output type=local,dest=./dist -f Dockerfile.build .
+#
+# Alternative (volume / docker cp):
+#   docker build --target builder -t stalker-ott-firetv-builder -f Dockerfile.build .
+#   docker run --rm -v "$PWD/dist:/out" stalker-ott-firetv-builder \
+#     cp /workspace/app/build/outputs/apk/release/app-release.apk /out/stalker-ott-firetv.apk
+
+# Android SDK build-tools (aapt2) ship as linux/amd64 binaries, so default to linux/amd64
+# via a global ARG (avoids BuildKit FromPlatformFlagConstDisallowed while keeping Apple Silicon reliable).
+ARG ANDROID_BUILDER_PLATFORM=linux/amd64
+FROM --platform=${ANDROID_BUILDER_PLATFORM} eclipse-temurin:17-jdk-jammy AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    GRADLE_VERSION=8.13 \
+    GRADLE_HOME=/opt/gradle/gradle-8.13 \
+    GRADLE_USER_HOME=/root/.gradle
+
+ENV PATH="${GRADLE_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Gradle 8.13
+RUN curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o /opt/gradle.zip \
+    && mkdir -p /opt/gradle \
+    && unzip -q /opt/gradle.zip -d /opt/gradle \
+    && rm -f /opt/gradle.zip
+
+# Install Android Command-Line Tools, Platform 36, and Build-Tools 36.0.0
+ARG CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
+    && curl -fsSL "${CMDLINE_TOOLS_URL}" -o /opt/cmdline-tools.zip \
+    && unzip -q /opt/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools" \
+    && mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest" \
+    && rm -f /opt/cmdline-tools.zip \
+    && (yes | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses >/dev/null 2>&1 || true) \
+    && sdkmanager --sdk_root="${ANDROID_HOME}" \
+        "platform-tools" \
+        "platforms;android-36" \
+        "build-tools;36.0.0"
+
+WORKDIR /workspace
+
+COPY settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY app/build.gradle.kts app/proguard-rules.pro ./app/
+COPY app/src ./app/src
+
+ARG BUILD_VARIANT=release
+
+RUN --mount=type=secret,id=release_keystore \
+    --mount=type=secret,id=release_signing_env \
+    set -eu; \
+    mkdir -p /out; \
+    if [ "${BUILD_VARIANT}" = "release" ] \
+        && [ -f /run/secrets/release_keystore ] \
+        && [ -f /run/secrets/release_signing_env ]; then \
+        set -a; \
+        . /run/secrets/release_signing_env; \
+        set +a; \
+        export RELEASE_STORE_FILE=/run/secrets/release_keystore; \
+        echo "==> Signing release APK with persistent keystore (alias: ${RELEASE_KEY_ALIAS:-openstb})"; \
+    fi; \
+    case "${BUILD_VARIANT}" in \
+        release) \
+            gradle --no-daemon --max-workers=1 \
+                "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8" \
+                "-Dkotlin.daemon.jvm.options=-Xmx1024m" \
+                testDebugUnitTest; \
+            gradle --no-daemon --max-workers=1 \
+                "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8" \
+                "-Dkotlin.daemon.jvm.options=-Xmx1024m" \
+                assembleRelease; \
+            cp /workspace/app/build/outputs/apk/release/app-release.apk /out/stalker-ott-firetv.apk; \
+            ;; \
+        debug) \
+            gradle --no-daemon --max-workers=1 \
+                "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8" \
+                "-Dkotlin.daemon.jvm.options=-Xmx1024m" \
+                testDebugUnitTest assembleDebug; \
+            cp /workspace/app/build/outputs/apk/debug/app-debug.apk /out/stalker-ott-firetv.apk; \
+            ;; \
+        *) \
+            echo "Unsupported BUILD_VARIANT='${BUILD_VARIANT}' (expected 'release' or 'debug')" >&2; \
+            exit 1; \
+            ;; \
+    esac; \
+    ls -lh /out/stalker-ott-firetv.apk
+
+# Minimal export stage for `docker build --output`
+FROM scratch AS export
+COPY --from=builder /out/stalker-ott-firetv.apk /stalker-ott-firetv.apk
