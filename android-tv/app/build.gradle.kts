@@ -51,8 +51,8 @@ android {
         applicationId = "org.openstb.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.1"
+        versionCode = 4
+        versionName = "2.0.2"
 
         buildConfigField("String", "MEDIA3_VERSION", "\"1.11.2\"")
         buildConfigField("String", "DEFAULT_STB_MODEL", "\"MAG250\"")

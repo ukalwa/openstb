@@ -203,6 +203,8 @@ class PlayerActivity : AppCompatActivity() {
     private var liveHistoryRecorded: Boolean = false
     private var isExiting: Boolean = false
     private var wasStoppedInBackground: Boolean = false
+    private var pausedAtMs: Long? = null
+    private var vodLinkRecoveryAttempted = false
     private var lastKnownPositionSec: Long = 0L
     private var lastKnownDurationSec: Long = 0L
 
@@ -710,7 +712,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         badgeLive.visibility = if (isLive) View.VISIBLE else View.GONE
-        badgeTimePill.visibility = if (isLive) View.GONE else View.VISIBLE
+        badgeTimePill.visibility = View.GONE
 
         configureHudControlsForMode()
         updateFavoriteButtonVisual()
@@ -785,8 +787,11 @@ class PlayerActivity : AppCompatActivity() {
         resumeOverrideSec: Long? = null,
         keepZapBanner: Boolean = false,
         isLiveReconnect: Boolean = false,
-        bypassPrefetch: Boolean = false
+        bypassPrefetch: Boolean = false,
+        isVodRecovery: Boolean = false
     ) {
+        if (!isVodRecovery) vodLinkRecoveryAttempted = false
+        pausedAtMs = null
         if (!keepZapBanner) {
             cancelPendingZaps()
         }
@@ -1015,8 +1020,8 @@ class PlayerActivity : AppCompatActivity() {
                 .setBufferDurationsMs(
                     8_000,
                     20_000,
-                    1_500,
-                    3_000
+                    1_000,
+                    1_500
                 )
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
@@ -1024,10 +1029,10 @@ class PlayerActivity : AppCompatActivity() {
             DefaultLoadControl.Builder()
                 .setTargetBufferBytes(VOD_TARGET_BUFFER_BYTES)
                 .setBufferDurationsMs(
-                    10_000,
-                    30_000,
-                    1_500,
-                    3_000
+                    15_000,
+                    45_000,
+                    750,
+                    1_500
                 )
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
@@ -1046,6 +1051,15 @@ class PlayerActivity : AppCompatActivity() {
             .build()
 
         player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (generation != playbackGeneration) return
+                if (!playWhenReady && pausedAtMs == null) {
+                    pausedAtMs = android.os.SystemClock.elapsedRealtime()
+                } else if (playWhenReady) {
+                    pausedAtMs = null
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (generation != playbackGeneration) return
                 when (playbackState) {
@@ -1146,6 +1160,22 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 if (generation != playbackGeneration) return
                 stopWatchdogLoop()
+
+                val httpError = generateSequence(error as Throwable) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                if (!isLive && !vodLinkRecoveryAttempted && httpError != null &&
+                    PlaybackResumePolicy.isExpiredLinkStatus(httpError.responseCode)
+                ) {
+                    vodLinkRecoveryAttempted = true
+                    captureCurrentPosition()
+                    resolveAndPlayCurrent(
+                        resumeOverrideSec = lastKnownPositionSec,
+                        bypassPrefetch = true,
+                        isVodRecovery = true
+                    )
+                    return
+                }
 
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     DiagnosticsLog.record(
@@ -2464,7 +2494,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (event.repeatCount == 0 && player != null) {
-                    player.play()
+                    resumePlayback()
                     showFeedback(getString(R.string.player_playing))
                     if (isHudVisible) resetHudAutoHide()
                 }
@@ -2517,7 +2547,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun togglePlayPause(showToast: Boolean) {
         val player = exoPlayer ?: return
-        if (player.isPlaying) {
+        if (player.playWhenReady) {
             player.pause()
             updatePlayPauseButtonVisual()
             refreshFocusedMicroLabelIfNeeded()
@@ -2526,13 +2556,26 @@ class PlayerActivity : AppCompatActivity() {
                 showHud(autoHide = false, focusTarget = btnPlayPause)
             }
         } else {
-            player.play()
+            resumePlayback()
             updatePlayPauseButtonVisual()
             refreshFocusedMicroLabelIfNeeded()
             if (showToast) showFeedback(getString(R.string.player_playing))
             if (isHudVisible) {
                 resetHudAutoHide()
             }
+        }
+    }
+
+    private fun resumePlayback() {
+        val player = exoPlayer ?: return
+        if (PlaybackResumePolicy.needsFreshLink(pausedAtMs, android.os.SystemClock.elapsedRealtime(), isLive)) {
+            captureCurrentPosition()
+            saveProgressAsync()
+            resolveAndPlayCurrent(resumeOverrideSec = lastKnownPositionSec, bypassPrefetch = true)
+        } else {
+            pausedAtMs = null
+            if (isLive && player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+            player.play()
         }
     }
 

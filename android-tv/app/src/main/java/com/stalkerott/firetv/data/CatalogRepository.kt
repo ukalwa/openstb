@@ -53,6 +53,7 @@ class CatalogRepository private constructor(
     private val epgHydrationMutex = Mutex()
     private val clientLock = Any()
     private val activeSyncLock = Any()
+    private val categoryRefreshes = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
     // Monotonic fence incremented whenever portal config changes to discard stale in-flight sync data
     private val configGeneration = AtomicLong(0L)
@@ -345,6 +346,69 @@ class CatalogRepository private constructor(
      */
     suspend fun syncCatalog(): SyncState =
         triggerSync().await()
+
+    fun refreshCategoryInBackground(kind: String, categoryExternalId: String?) {
+        val snapshot = configSnapshot
+        if (!snapshot.config.isConfigured) return
+        val categoryId = categoryExternalId?.takeIf { it.isNotBlank() } ?: "*"
+        val key = "${snapshot.generation}:$kind:$categoryId"
+        synchronized(categoryRefreshes) {
+            if (categoryRefreshes[key]?.isActive == true) return
+            categoryRefreshes[key] = ioScope.launch {
+                try {
+                    val mutex = if (kind == "live") channelChunkMutex else vodChunkMutex
+                    mutex.withLock {
+                        val remoteId = if (kind == "series" && categoryId == "*" &&
+                            prefs.isSeriesUsesVod(snapshot.portalId)
+                        ) resolveInitialSeriesCategoryId(snapshot.portalId) else categoryId
+                        val previous = db.getCategorySyncState(kind, remoteId, snapshot.portalId)
+                        val client = getOrCreateClient(snapshot.config)
+                        val nextPage: Int
+                        val total: Int
+                        val hasMore: Boolean
+                        if (kind == "live") {
+                            val chunk = client.getChannelsPageChunk(remoteId, 1, SAFE_CHUNK_PAGES)
+                            if (configSnapshot.generation != snapshot.generation) return@withLock
+                            db.upsertChannelsChunk(chunk.items, portalId = snapshot.portalId)
+                            nextPage = chunk.nextPage
+                            total = chunk.totalItems
+                            hasMore = chunk.hasMore
+                        } else {
+                            val chunk = client.getVodPageChunk(
+                                kind = kind,
+                                categoryId = remoteId,
+                                startPage = 1,
+                                pagesToFetch = SAFE_CHUNK_PAGES,
+                                stalkerTypeOverride = if (kind == "series" && prefs.isSeriesUsesVod(snapshot.portalId)) "vod" else null
+                            )
+                            if (configSnapshot.generation != snapshot.generation) return@withLock
+                            db.upsertVodChunk(chunk.items, portalId = snapshot.portalId)
+                            nextPage = chunk.nextPage
+                            total = chunk.totalItems
+                            hasMore = chunk.hasMore
+                        }
+                        db.saveCategorySyncState(
+                            kind = kind,
+                            categoryExternalId = remoteId,
+                            nextPage = maxOf(nextPage, previous?.nextPage ?: 1),
+                            totalItems = total,
+                            hasMore = hasMore && (previous == null || previous.hasMore || total > previous.totalItems),
+                            lastSyncedAt = nowSec(),
+                            portalId = snapshot.portalId
+                        )
+                        _syncState.update { it.copy(counts = db.getCounts(snapshot.portalId)) }
+                        bumpCatalogVersion()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    DiagnosticsLog.record("SYNC-CATEGORY", "sync", e.message ?: e.javaClass.simpleName)
+                } finally {
+                    synchronized(categoryRefreshes) { categoryRefreshes.remove(key) }
+                }
+            }
+        }
+    }
 
     private suspend fun runSyncCatalogInternal(): SyncState =
         syncMutex.withLock {
@@ -807,7 +871,7 @@ class CatalogRepository private constructor(
         val portalId = snapshot.portalId
         val includeAdult = _adultUnlocked.value
         val safeOffset = offset.coerceAtLeast(0)
-        val safeLimit = limit.coerceIn(1, 100)
+        val safeLimit = limit.coerceIn(1, 1000)
         val catKey = categoryExternalId?.trim()?.takeIf { it.isNotEmpty() } ?: "*"
         val filterCat = catKey.takeIf { it != "*" }
         val seriesUsesVod = kind == "series" && prefs.isSeriesUsesVod(portalId)
@@ -926,7 +990,7 @@ class CatalogRepository private constructor(
         val portalId = snapshot.portalId
         val includeAdult = _adultUnlocked.value
         val safeOffset = offset.coerceAtLeast(0)
-        val safeLimit = limit.coerceIn(1, 100)
+        val safeLimit = limit.coerceIn(1, 500)
         val catKey = categoryExternalId?.trim()?.takeIf { it.isNotEmpty() } ?: "*"
         val filterCat = catKey.takeIf { it != "*" }
         val neededCount = safeOffset + safeLimit

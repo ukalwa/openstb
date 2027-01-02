@@ -1,8 +1,10 @@
 package com.stalkerott.firetv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -105,6 +109,7 @@ private val VodSortOptions = listOf(
 
 @Composable
 fun VodBrowseScreen(
+    navigationEnabled: Boolean = true,
     kind: String,
     repository: CatalogRepository,
     catalogVersion: Int,
@@ -138,12 +143,32 @@ fun VodBrowseScreen(
     var loadingMore by remember(kind) { mutableStateOf(false) }
     var managingGroup by remember(kind) { mutableStateOf<Category?>(null) }
     val firstItemFocusRequester = remember(kind) { FocusRequester() }
+    var lastFocusedItemId by rememberSaveable(kind, activePortalId) { mutableStateOf<String?>(null) }
+    val entryFocusItemId = items.firstOrNull { it.externalId == lastFocusedItemId }?.externalId
+        ?: items.firstOrNull()?.externalId
     var initialItemFocusApplied by remember(kind) { mutableStateOf(false) }
+    val selectedGroupFocusRequester = remember(kind) { FocusRequester() }
+    var contentFocused by remember { mutableStateOf(false) }
+    var groupsFocused by remember { mutableStateOf(false) }
 
-    // Default initial focus to the first movie/series poster instead of the top Search toolbar
+    BackHandler(enabled = navigationEnabled && contentFocused && !groupsFocused) {
+        scope.launch {
+            val index = filteredGroupIndex(categories, selectedCategoryId, groupFilterQuery)
+            groupsListState.scrollToItem(index)
+            delay(60L)
+            runCatching { selectedGroupFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(kind, activePortalId, selectedCategoryId) {
+        repository.refreshCategoryInBackground(kind, selectedCategoryId)
+    }
+
+    // Restore the last poster on tab re-entry; cold entry starts at the first poster.
     LaunchedEffect(kind, initialLoading, items.isNotEmpty()) {
         if (!initialItemFocusApplied && !initialLoading && items.isNotEmpty()) {
-            initialItemFocusApplied = true
+            val index = items.indexOfFirst { it.externalId == entryFocusItemId }.coerceAtLeast(0)
+            gridState.scrollToItem(index)
             delay(100L)
             runCatching { firstItemFocusRequester.requestFocus() }
         }
@@ -187,14 +212,16 @@ fun VodBrowseScreen(
 
         initialLoading = true
         loadingMore = false
-        items = emptyList()
-        hasMore = false
-        totalKnown = 0
+        if (filterChanged) {
+            items = emptyList()
+            hasMore = false
+            totalKnown = 0
+        }
 
-        val restoreLimit = if (!filterChanged && gridState.firstVisibleItemIndex > 0) {
-            (gridState.firstVisibleItemIndex + CatalogRepository.UI_PAGE_SIZE).coerceIn(
+        val restoreLimit = if (!filterChanged) {
+            maxOf(items.size, gridState.firstVisibleItemIndex + CatalogRepository.UI_PAGE_SIZE).coerceIn(
                 CatalogRepository.UI_PAGE_SIZE,
-                100
+                1000
             )
         } else {
             CatalogRepository.UI_PAGE_SIZE
@@ -298,6 +325,16 @@ fun VodBrowseScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .onFocusChanged { contentFocused = it.hasFocus }
+            .focusProperties {
+                onEnter = {
+                    val target = if (entryFocusItemId != null) firstItemFocusRequester else selectedGroupFocusRequester
+                    if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                        cancelFocusChange()
+                    }
+                }
+            }
+            .focusGroup()
             .background(BgDeep)
             .padding(top = 18.dp)
     ) {
@@ -382,6 +419,8 @@ fun VodBrowseScreen(
             Column(
                 modifier = Modifier
                     .width(220.dp)
+                    .onFocusChanged { groupsFocused = it.hasFocus }
+                    .focusGroup()
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(12.dp))
                     .background(BgSurface)
@@ -419,6 +458,7 @@ fun VodBrowseScreen(
                     matchCount = filteredCategories.size,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (filteredCategories.isEmpty() && groupFilterQuery.isNotBlank()) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier)
                         .padding(horizontal = 2.dp),
                     onOpenDialog = { showGroupFilterDialog = true },
                     onClear = { groupFilterQuery = "" }
@@ -433,6 +473,7 @@ fun VodBrowseScreen(
                     if (groupFilterQuery.isBlank()) {
                         item(key = "vod-group-all-$kind") {
                             VodGroupRow(
+                                modifier = if (selectedCategoryId == null || categories.none { it.externalId == selectedCategoryId }) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                                 title = "All $screenTitle",
                                 count = null,
                                 pinned = false,
@@ -444,6 +485,7 @@ fun VodBrowseScreen(
                     }
                     items(items = filteredCategories, key = { "vg-${it.externalId}" }) { cat ->
                         VodGroupRow(
+                            modifier = if (selectedCategoryId == cat.externalId || (groupFilterQuery.isNotBlank() && cat == filteredCategories.firstOrNull() && filteredCategories.none { it.externalId == selectedCategoryId })) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                             title = cat.title,
                             count = cat.count.takeIf { it > 0 },
                             pinned = cat.pinned,
@@ -548,16 +590,20 @@ fun VodBrowseScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        itemsIndexed(items = items, key = { _, vod -> "${vod.kind}-${vod.externalId}" }) { idx, vod ->
+                        itemsIndexed(items = items, key = { _, vod -> "${vod.kind}-${vod.externalId}" }) { _, vod ->
                             PosterCard(
                                 item = vod,
-                                modifier = if (idx == 0) {
+                                modifier = if (vod.externalId == entryFocusItemId) {
                                     Modifier.focusRequester(firstItemFocusRequester)
                                 } else {
                                     Modifier
                                 },
                                 width = null,
-                                onClick = { onOpenDetail(vod.kind, vod.externalId) }
+                                onClick = { onOpenDetail(vod.kind, vod.externalId) },
+                                onFocused = {
+                                    lastFocusedItemId = vod.externalId
+                                    initialItemFocusApplied = true
+                                }
                             )
                         }
 
@@ -674,6 +720,7 @@ fun VodBrowseScreen(
 
 @Composable
 private fun VodGroupRow(
+    modifier: Modifier = Modifier,
     title: String,
     count: Int?,
     pinned: Boolean,
@@ -685,7 +732,7 @@ private fun VodGroupRow(
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color(0xFF28181F) else Color.Transparent,

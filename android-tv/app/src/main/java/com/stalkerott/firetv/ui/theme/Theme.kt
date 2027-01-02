@@ -48,7 +48,7 @@ val LocalStalkerImageLoader = staticCompositionLocalOf<ImageLoader> {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private val TvBringIntoViewSpec = object : BringIntoViewSpec {
+internal val TvBringIntoViewSpec = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> =
         tween(durationMillis = 140, easing = FastOutSlowInEasing)
 

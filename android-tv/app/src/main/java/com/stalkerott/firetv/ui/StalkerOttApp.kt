@@ -84,6 +84,7 @@ import com.stalkerott.firetv.ui.theme.FocusBorderWhite
 import com.stalkerott.firetv.ui.theme.StalkerOttTheme
 import com.stalkerott.firetv.ui.theme.TextMuted
 import com.stalkerott.firetv.ui.theme.TextPrimary
+import com.stalkerott.firetv.ui.theme.TvBringIntoViewSpec
 import com.stalkerott.firetv.ui.theme.WarningAmber
 import com.stalkerott.firetv.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
@@ -193,10 +194,10 @@ fun StalkerOttApp(
         val railFocusedState = remember { mutableStateOf(false) }
         var railFocusUnlocked by remember { mutableStateOf(false) }
         var toast by remember { mutableStateOf<ToastData?>(null) }
-        var autoSyncAttempted by rememberSaveable { mutableStateOf(false) }
         var wasSyncing by remember { mutableStateOf(false) }
         var lastBackPressMs by remember { mutableLongStateOf(0L) }
         var pendingContentFocusNonce by remember { mutableStateOf(0) }
+        var searchOrigin by remember { mutableStateOf<NavDestination?>(null) }
 
         val contentFocusRequester = remember { FocusRequester() }
         val railFocusRequesters = remember {
@@ -216,6 +217,7 @@ fun StalkerOttApp(
         }
 
         fun navigateToScopedSearch(target: ScopedSearchTarget) {
+            searchOrigin = selectedDestination
             activeDetail = null
             scopedSearchTarget = target
             railFocusUnlocked = true
@@ -268,15 +270,9 @@ fun StalkerOttApp(
             }
         }
 
-        // Automatic non-cancelling initial background sync when portal is configured & cache is empty
-        LaunchedEffect(Unit) {
-            if (!autoSyncAttempted && repository.isConfigured()) {
-                val counts = repository.getCounts()
-                val total = counts.channels + counts.movies + counts.series
-                autoSyncAttempted = true
-                if (total == 0 && !repository.syncState.value.inProgress) {
-                    repository.triggerSync()
-                }
+        LaunchedEffect(portalConfig, activePortalProfile.id) {
+            if (portalConfig.isConfigured) {
+                repository.triggerSync()
             }
         }
 
@@ -285,7 +281,11 @@ fun StalkerOttApp(
         // 2. On rail (non-Home) -> return to Home
         // 3. On rail (Home) -> double-Back within 2.5s to exit cleanly
         BackHandler(enabled = activeDetail == null) {
-            if (!railFocusedState.value) {
+            if (selectedDestination == NavDestination.SEARCH && searchOrigin != null) {
+                selectedDestination = searchOrigin!!
+                searchOrigin = null
+                pendingContentFocusNonce += 1
+            } else if (!railFocusedState.value) {
                 railFocusUnlocked = true
                 runCatching {
                     (railFocusRequesters[selectedDestination] ?: FocusRequester.Default).requestFocus()
@@ -307,7 +307,9 @@ fun StalkerOttApp(
         val saveableStateHolder = rememberSaveableStateHolder()
         val detailRoute = activeDetail
 
-        CompositionLocalProvider(LocalBringIntoViewSpec provides TvPivotBringIntoViewSpec) {
+        CompositionLocalProvider(
+            LocalBringIntoViewSpec provides if (activeDetail != null) TvBringIntoViewSpec else TvPivotBringIntoViewSpec
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -360,6 +362,7 @@ fun StalkerOttApp(
                         )
 
                         NavDestination.LIVE -> LiveTvScreen(
+                            navigationEnabled = detailRoute == null,
                             repository = repository,
                             catalogVersion = catalogVersion,
                             favoritesVersion = favoritesVersion,
@@ -376,6 +379,7 @@ fun StalkerOttApp(
                         )
 
                         NavDestination.MOVIES -> VodBrowseScreen(
+                            navigationEnabled = detailRoute == null,
                             kind = "movie",
                             repository = repository,
                             catalogVersion = catalogVersion,
@@ -390,6 +394,7 @@ fun StalkerOttApp(
                         )
 
                         NavDestination.SERIES -> VodBrowseScreen(
+                            navigationEnabled = detailRoute == null,
                             kind = "series",
                             repository = repository,
                             catalogVersion = catalogVersion,
@@ -470,6 +475,7 @@ fun StalkerOttApp(
                     onRailFocusChanged = { railFocusedState.value = it },
                     onSelect = { dest ->
                         railFocusUnlocked = true
+                        searchOrigin = null
                         if (dest == NavDestination.SEARCH) {
                             scopedSearchTarget = null
                         }

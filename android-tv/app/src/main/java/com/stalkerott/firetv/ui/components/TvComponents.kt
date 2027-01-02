@@ -63,6 +63,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -200,8 +203,6 @@ fun PosterCard(
 
     val subtitleParts = buildList {
         if (item.year != null && item.year > 1900) add(item.year.toString())
-        if (item.rating > 0.0) add("★ ${String.format(Locale.US, "%.1f", item.rating)}")
-        if (item.kind == "series") add("Series")
     }
     val subtitleText = subtitleParts.joinToString(" • ")
 
@@ -213,6 +214,7 @@ fun PosterCard(
             onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics { contentDescription = displayTitle }
                 .onFocusChanged { state ->
                     focused = state.isFocused
                     if (state.isFocused) onFocused?.invoke()
@@ -238,6 +240,7 @@ fun PosterCard(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .clearAndSetSemantics {}
                             .padding(12.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -247,20 +250,12 @@ fun PosterCard(
                             style = MaterialTheme.typography.displaySmall,
                             color = TextPrimary.copy(alpha = 0.25f)
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted.copy(alpha = 0.8f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
 
                 StalkerAsyncImage(
                     url = item.poster,
-                    contentDescription = displayTitle,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )

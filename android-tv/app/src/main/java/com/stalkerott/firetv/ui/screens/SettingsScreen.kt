@@ -152,6 +152,18 @@ private data class RandomizeConfirmRequest(
     val onConfirm: () -> Unit
 )
 
+private class PortalDraft(profileName: String, config: PortalConfig) {
+    val profileName = mutableStateOf(profileName)
+    val portalUrl = mutableStateOf(config.portalUrl)
+    val mac = mutableStateOf(config.mac.ifBlank { StbIdentityGenerator.generateMac() })
+    val sn = mutableStateOf(config.sn.ifBlank { StbIdentityGenerator.generateSerialNumber() })
+    val stbModel = mutableStateOf(config.stbModel.ifBlank { "MAG250" })
+    val deviceId = mutableStateOf(config.deviceId)
+    val deviceId2 = mutableStateOf(config.deviceId2)
+    val signature = mutableStateOf(config.signature)
+    val showAdvanced = mutableStateOf(false)
+}
+
 @Composable
 fun SettingsScreen(
     repository: CatalogRepository,
@@ -169,6 +181,10 @@ fun SettingsScreen(
     }
     val initialTabFocus = remember { FocusRequester() }
     val tabBodyFocusRequester = remember { FocusRequester() }
+    val activePortalProfile by repository.activePortalProfile.collectAsState()
+    val portalDraft = remember(activePortalProfile.id, activePortalProfile.name, portalConfig) {
+        PortalDraft(activePortalProfile.name, portalConfig)
+    }
 
     LaunchedEffect(initialTab) {
         val requested = SettingsTab.entries.firstOrNull { it.key == initialTab }
@@ -228,7 +244,7 @@ fun SettingsScreen(
         when (activeTab) {
             SettingsTab.PORTAL -> PortalAndSyncTab(
                 repository = repository,
-                portalConfig = portalConfig,
+                draft = portalDraft,
                 syncState = syncState,
                 firstFocusRequester = tabBodyFocusRequester,
                 onShowToast = onShowToast
@@ -272,7 +288,7 @@ fun SettingsScreen(
 @Composable
 private fun PortalAndSyncTab(
     repository: CatalogRepository,
-    portalConfig: PortalConfig,
+    draft: PortalDraft,
     syncState: SyncState,
     firstFocusRequester: FocusRequester,
     onShowToast: (String, ToastTone) -> Unit
@@ -280,31 +296,15 @@ private fun PortalAndSyncTab(
     val scope = rememberCoroutineScope()
     val activePortalProfile by repository.activePortalProfile.collectAsState()
 
-    var profileName by remember(activePortalProfile.id, activePortalProfile.name) {
-        mutableStateOf(activePortalProfile.name)
-    }
-    var portalUrl by remember(activePortalProfile.id, portalConfig.portalUrl) {
-        mutableStateOf(portalConfig.portalUrl)
-    }
-    var mac by remember(activePortalProfile.id, portalConfig.mac) {
-        mutableStateOf(portalConfig.mac.ifBlank { StbIdentityGenerator.generateMac() })
-    }
-    var sn by remember(activePortalProfile.id, portalConfig.sn) {
-        mutableStateOf(portalConfig.sn.ifBlank { StbIdentityGenerator.generateSerialNumber() })
-    }
-    var stbModel by remember(activePortalProfile.id, portalConfig.stbModel) {
-        mutableStateOf(portalConfig.stbModel.ifBlank { "MAG250" })
-    }
-    var deviceId by remember(activePortalProfile.id, portalConfig.deviceId) {
-        mutableStateOf(portalConfig.deviceId)
-    }
-    var deviceId2 by remember(activePortalProfile.id, portalConfig.deviceId2) {
-        mutableStateOf(portalConfig.deviceId2)
-    }
-    var signature by remember(activePortalProfile.id, portalConfig.signature) {
-        mutableStateOf(portalConfig.signature)
-    }
-    var showAdvanced by remember { mutableStateOf(false) }
+    var profileName by draft.profileName
+    var portalUrl by draft.portalUrl
+    var mac by draft.mac
+    var sn by draft.sn
+    var stbModel by draft.stbModel
+    var deviceId by draft.deviceId
+    var deviceId2 by draft.deviceId2
+    var signature by draft.signature
+    var showAdvanced by draft.showAdvanced
 
     var savingAndSyncing by remember { mutableStateOf(false) }
     var testingConnection by remember { mutableStateOf(false) }
@@ -914,16 +914,16 @@ private fun ManageGroupsTab(
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(BgSurface)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -947,19 +947,25 @@ private fun ManageGroupsTab(
                     query = groupFilterQuery,
                     matchCount = filteredGroups.size,
                     placeholder = "Filter groups…",
-                    modifier = Modifier.width(196.dp),
+                    modifier = Modifier.weight(1f),
                     onOpenDialog = { showGroupFilterDialog = true },
                     onClear = { groupFilterQuery = "" }
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = "$visibleCount visible • $hiddenCount hidden • $pinnedCount pinned",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextMuted,
-                    modifier = Modifier.padding(start = 2.dp)
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(
                     text = "Show All",
                     icon = Icons.Rounded.Visibility,

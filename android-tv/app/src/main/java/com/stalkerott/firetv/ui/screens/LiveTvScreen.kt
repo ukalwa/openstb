@@ -1,7 +1,9 @@
 package com.stalkerott.firetv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -56,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -120,6 +124,7 @@ private enum class LiveViewMode {
 
 @Composable
 fun LiveTvScreen(
+    navigationEnabled: Boolean = true,
     repository: CatalogRepository,
     catalogVersion: Int,
     favoritesVersion: Int,
@@ -137,6 +142,7 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val activePortalId = repository.activePortalProfile.collectAsState().value.id
 
     var viewMode by rememberSaveable { mutableStateOf(LiveViewMode.LIST) }
     var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
@@ -152,12 +158,33 @@ fun LiveTvScreen(
     var previewChannel by remember { mutableStateOf<ChannelItem?>(null) }
     var focusedProgram by remember { mutableStateOf<EpgProgram?>(null) }
     val firstChannelFocusRequester = remember { FocusRequester() }
+    var lastFocusedChannelId by rememberSaveable(activePortalId) { mutableStateOf<String?>(null) }
+    val entryFocusChannelId = channels.firstOrNull { it.externalId == lastFocusedChannelId }?.externalId
+        ?: channels.firstOrNull()?.externalId
     var initialChannelFocusApplied by remember { mutableStateOf(false) }
+    val selectedGroupFocusRequester = remember { FocusRequester() }
+    var contentFocused by remember { mutableStateOf(false) }
+    var groupsFocused by remember { mutableStateOf(false) }
+    var groupFocusRequest by remember { mutableIntStateOf(0) }
+    var loadedChannelFilter by remember { mutableStateOf<String?>(null) }
 
-    // Default initial focus to the first channel instead of the top Search toolbar button
+    BackHandler(enabled = navigationEnabled && contentFocused && !groupsFocused) {
+        groupFocusRequest++
+    }
+    LaunchedEffect(groupFocusRequest, viewMode) {
+        if (groupFocusRequest > 0 && viewMode != LiveViewMode.LIST) {
+            runCatching { selectedGroupFocusRequester.requestFocus() }
+        }
+    }
+    LaunchedEffect(activePortalId, selectedCategoryId) {
+        repository.refreshCategoryInBackground("live", selectedCategoryId)
+    }
+
+    // Restore the last channel on tab re-entry; cold entry starts at the first channel.
     LaunchedEffect(initialLoadingChannels, channels.isNotEmpty(), viewMode) {
         if (!initialChannelFocusApplied && !initialLoadingChannels && channels.isNotEmpty() && viewMode != LiveViewMode.GUIDE) {
-            initialChannelFocusApplied = true
+            val index = channels.indexOfFirst { it.externalId == entryFocusChannelId }.coerceAtLeast(0)
+            if (viewMode == LiveViewMode.LIST) listState.scrollToItem(index) else gridState.scrollToItem(index)
             delay(100L)
             runCatching { firstChannelFocusRequester.requestFocus() }
         }
@@ -242,12 +269,16 @@ fun LiveTvScreen(
                 it.startTs <= grid.nowTs && grid.nowTs < it.endTs
             } ?: chosen?.programs?.firstOrNull()
         } else {
+            val filter = "$selectedCategoryId|$viewMode|$activeProfileId|$adultUnlocked"
+            val filterChanged = loadedChannelFilter != filter
+            loadedChannelFilter = filter
             loadingMoreChannels = false
+            if (filterChanged) channels = emptyList()
             if (channels.isEmpty()) initialLoadingChannels = true
             val page = repository.loadChannelsPage(
                 categoryExternalId = selectedCategoryId,
                 offset = 0,
-                limit = CatalogRepository.CHANNEL_PAGE_SIZE,
+                limit = if (filterChanged) CatalogRepository.CHANNEL_PAGE_SIZE else maxOf(channels.size, CatalogRepository.CHANNEL_PAGE_SIZE),
                 profileId = activeProfileId
             )
             channels = page.items
@@ -256,7 +287,7 @@ fun LiveTvScreen(
             initialLoadingChannels = false
             focusedChannel = page.items.firstOrNull { it.externalId == focusedChannel?.externalId }
                 ?: page.items.firstOrNull()
-            if (page.items.isNotEmpty()) {
+            if (filterChanged && page.items.isNotEmpty()) {
                 runCatching {
                     if (viewMode == LiveViewMode.LIST) {
                         if (listState.firstVisibleItemIndex > 0 && listState.layoutInfo.totalItemsCount > 0) {
@@ -386,6 +417,16 @@ fun LiveTvScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .onFocusChanged { contentFocused = it.hasFocus }
+            .focusProperties {
+                onEnter = {
+                    val target = if (viewMode == LiveViewMode.GUIDE || entryFocusChannelId == null) selectedGroupFocusRequester else firstChannelFocusRequester
+                    if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                        cancelFocusChange()
+                    }
+                }
+            }
+            .focusGroup()
             .background(BgDeep)
             .padding(top = 18.dp)
     ) {
@@ -478,6 +519,9 @@ fun LiveTvScreen(
         when (viewMode) {
             LiveViewMode.LIST -> {
                 ClassicStalkerChannelView(
+                    selectedGroupFocusRequester = selectedGroupFocusRequester,
+                    groupFocusRequest = groupFocusRequest,
+                    onGroupsFocusChanged = { groupsFocused = it },
                     categories = categories,
                     selectedCategoryId = selectedCategoryId,
                     channels = channels,
@@ -489,8 +533,13 @@ fun LiveTvScreen(
                     syncState = syncState,
                     listState = listState,
                     firstChannelFocusRequester = firstChannelFocusRequester,
+                    entryFocusChannelId = entryFocusChannelId,
                     onSelectCategory = ::selectCategory,
-                    onFocusChannel = { focusedChannel = it },
+                    onFocusChannel = {
+                        focusedChannel = it
+                        lastFocusedChannelId = it.externalId
+                        initialChannelFocusApplied = true
+                    },
                     onPlayChannel = ::launchLiveChannel,
                     onToggleFavorite = ::toggleChannelFavorite,
                     onLoadMore = ::requestNextChannelPage,
@@ -507,6 +556,8 @@ fun LiveTvScreen(
 
             LiveViewMode.CARDS -> {
                 CategoryFilterStrip(
+                    selectedGroupFocusRequester = selectedGroupFocusRequester,
+                    onGroupsFocusChanged = { groupsFocused = it },
                     categories = categories,
                     selectedCategoryId = selectedCategoryId,
                     onSelectCategory = ::selectCategory
@@ -558,10 +609,10 @@ fun LiveTvScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        itemsIndexed(items = channels, key = { _, ch -> ch.externalId }) { idx, ch ->
+                        itemsIndexed(items = channels, key = { _, ch -> ch.externalId }) { _, ch ->
                             LiveChannelCard(
                                 channel = ch,
-                                modifier = if (idx == 0) {
+                                modifier = if (ch.externalId == entryFocusChannelId) {
                                     Modifier.focusRequester(firstChannelFocusRequester)
                                 } else {
                                     Modifier
@@ -569,7 +620,11 @@ fun LiveTvScreen(
                                 width = null,
                                 onClick = { launchLiveChannel(ch) },
                                 onLongClick = { toggleChannelFavorite(ch) },
-                                onFocused = { focusedChannel = ch }
+                                onFocused = {
+                                    focusedChannel = ch
+                                    lastFocusedChannelId = ch.externalId
+                                    initialChannelFocusApplied = true
+                                }
                             )
                         }
 
@@ -592,6 +647,8 @@ fun LiveTvScreen(
 
             LiveViewMode.GUIDE -> {
                 CategoryFilterStrip(
+                    selectedGroupFocusRequester = selectedGroupFocusRequester,
+                    onGroupsFocusChanged = { groupsFocused = it },
                     categories = categories,
                     selectedCategoryId = selectedCategoryId,
                     onSelectCategory = ::selectCategory
@@ -621,16 +678,20 @@ fun LiveTvScreen(
 
 @Composable
 private fun CategoryFilterStrip(
+    selectedGroupFocusRequester: FocusRequester,
+    onGroupsFocusChanged: (Boolean) -> Unit,
     categories: List<Category>,
     selectedCategoryId: String?,
     onSelectCategory: (String?) -> Unit
 ) {
     LazyRow(
+        modifier = Modifier.onFocusChanged { onGroupsFocusChanged(it.hasFocus) }.focusGroup(),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "cat-all") {
             CategoryChip(
+                modifier = if (selectedCategoryId == null || categories.none { it.externalId == selectedCategoryId }) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                 label = "All Channels",
                 selected = selectedCategoryId == null,
                 onClick = { onSelectCategory(null) }
@@ -638,6 +699,7 @@ private fun CategoryFilterStrip(
         }
         items(items = categories, key = { it.externalId }) { cat ->
             CategoryChip(
+                modifier = if (selectedCategoryId == cat.externalId) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                 label = if (cat.pinned) "★ ${cat.title}" else cat.title,
                 count = cat.count,
                 selected = selectedCategoryId == cat.externalId,
@@ -649,6 +711,9 @@ private fun CategoryFilterStrip(
 
 @Composable
 private fun ClassicStalkerChannelView(
+    selectedGroupFocusRequester: FocusRequester,
+    groupFocusRequest: Int,
+    onGroupsFocusChanged: (Boolean) -> Unit,
     categories: List<Category>,
     selectedCategoryId: String?,
     channels: List<ChannelItem>,
@@ -660,6 +725,7 @@ private fun ClassicStalkerChannelView(
     syncState: SyncState,
     listState: androidx.compose.foundation.lazy.LazyListState,
     firstChannelFocusRequester: FocusRequester,
+    entryFocusChannelId: String?,
     onSelectCategory: (String?) -> Unit,
     onFocusChannel: (ChannelItem) -> Unit,
     onPlayChannel: (ChannelItem) -> Unit,
@@ -673,6 +739,13 @@ private fun ClassicStalkerChannelView(
     var showGroupFilterDialog by remember { mutableStateOf(false) }
     val filteredCategories = remember(categories, groupFilterQuery) {
         filterCategoriesByQuery(categories, groupFilterQuery)
+    }
+    LaunchedEffect(groupFocusRequest) {
+        if (groupFocusRequest > 0) {
+            groupsListState.scrollToItem(filteredGroupIndex(categories, selectedCategoryId, groupFilterQuery))
+            delay(60L)
+            runCatching { selectedGroupFocusRequester.requestFocus() }
+        }
     }
 
     LaunchedEffect(filteredCategories, selectedCategoryId, groupFilterQuery) {
@@ -695,6 +768,8 @@ private fun ClassicStalkerChannelView(
         Column(
             modifier = Modifier
                 .width(214.dp)
+                .onFocusChanged { onGroupsFocusChanged(it.hasFocus) }
+                .focusGroup()
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(12.dp))
                 .background(BgSurface)
@@ -731,6 +806,7 @@ private fun ClassicStalkerChannelView(
                 matchCount = filteredCategories.size,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (filteredCategories.isEmpty() && groupFilterQuery.isNotBlank()) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier)
                     .padding(horizontal = 2.dp),
                 onOpenDialog = { showGroupFilterDialog = true },
                 onClear = { groupFilterQuery = "" }
@@ -744,6 +820,7 @@ private fun ClassicStalkerChannelView(
                 if (groupFilterQuery.isBlank()) {
                     item(key = "group-all") {
                         StalkerGroupRow(
+                            modifier = if (selectedCategoryId == null || categories.none { it.externalId == selectedCategoryId }) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                             title = "All Channels",
                             count = null,
                             pinned = false,
@@ -754,6 +831,7 @@ private fun ClassicStalkerChannelView(
                 }
                 items(items = filteredCategories, key = { it.externalId }) { cat ->
                     StalkerGroupRow(
+                        modifier = if (selectedCategoryId == cat.externalId || (groupFilterQuery.isNotBlank() && cat == filteredCategories.firstOrNull() && filteredCategories.none { it.externalId == selectedCategoryId })) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier,
                         title = cat.title,
                         count = cat.count.takeIf { it > 0 },
                         pinned = cat.pinned,
@@ -839,10 +917,10 @@ private fun ClassicStalkerChannelView(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                itemsIndexed(items = channels, key = { _, ch -> ch.externalId }) { idx, ch ->
+                itemsIndexed(items = channels, key = { _, ch -> ch.externalId }) { _, ch ->
                     StalkerChannelRow(
                         channel = ch,
-                        modifier = if (idx == 0) {
+                        modifier = if (ch.externalId == entryFocusChannelId) {
                             Modifier.focusRequester(firstChannelFocusRequester)
                         } else {
                             Modifier
@@ -880,6 +958,7 @@ private fun ClassicStalkerChannelView(
 
 @Composable
 private fun StalkerGroupRow(
+    modifier: Modifier = Modifier,
     title: String,
     count: Int?,
     pinned: Boolean,
@@ -889,7 +968,7 @@ private fun StalkerGroupRow(
     val shape = RoundedCornerShape(8.dp)
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color(0xFF28181F) else Color.Transparent,
